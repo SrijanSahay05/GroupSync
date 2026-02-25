@@ -1,0 +1,13 @@
+# ============================================================================
+# FORGE — API Production Requirements
+# ============================================================================
+-r base.txt
+
+# WSGI Server
+gunicorn>=22.0,<23.0
+
+# Monitoring
+sentry-sdk[django,celery]>=2.0,<3.0
+
+# Security
+django-csp>=3.8,<4.0

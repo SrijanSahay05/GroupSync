@@ -1,0 +1,76 @@
+# ============================================================================
+# FORGE — .gitignore
+# ============================================================================
+
+# ── Environment Files ──────────────────────────
+.env
+.env.dev
+.env.prod
+.env.local
+.env.*.local
+
+# ── Python ─────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+celerybeat-schedule
+celerybeat.pid
+
+# ── Node / Frontend ───────────────────────────
+node_modules/
+apps/frontend/dist/
+apps/frontend/build/
+.npm
+.eslintcache
+*.tsbuildinfo
+
+# ── IDE ────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# ── Docker ─────────────────────────────────────
+# Don't ignore docker-compose files (they're generated but versioned)
+
+# ── Backups ────────────────────────────────────
+backups/
+
+# ── SSL Certificates ──────────────────────────
+certbot/
+*.pem
+
+# ── Static / Media (collected) ────────────────
+staticfiles/
+media/
+
+# ── Logs ───────────────────────────────────────
+*.log
+logs/
+
+# ── OS ─────────────────────────────────────────
+Thumbs.db
+.DS_Store
