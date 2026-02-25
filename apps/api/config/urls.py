@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/", include("core.urls")),
     path("api/auth/", include("accounts.urls")),
     path("api/health/", include("health.urls")),
+    path("api/", include("groupsync.urls")),
 
     # ── API Documentation ─────────────────────────────────────────────────
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),

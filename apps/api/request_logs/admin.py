@@ -4,7 +4,7 @@ Django admin configuration for LogEntry and AuditLog models.
 """
 from django.contrib import admin
 from django.utils.html import format_html
-from django.utils.timezone import gettext_lazy as _
+from django.utils.translation import gettext_lazy as _
 
 from .models import AuditLog, LogEntry
 
@@ -101,7 +101,7 @@ class LogEntryAdmin(admin.ModelAdmin):
 
 
 @admin.register(AuditLog)
-class AuditLogAdmin(admin.ModelAdmin):
+class AuditLogAdmin(LogEntryAdmin):
     """Admin interface for AuditLog model."""
 
     list_display = (
@@ -148,33 +148,13 @@ class AuditLogAdmin(admin.ModelAdmin):
     )
     date_hierarchy = "created_at"
 
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
-
     @admin.display(description="Resource ID")
     def resource_id_link(self, obj):
         if obj.resource_id:
             return format_html('<code>{}</code>', obj.resource_id)
         return "-"
 
-    @admin.display(description="User")
-    def user_display(self, obj):
-        if obj.user_id:
-            return format_html('<code>{}</code>', obj.user_id)
-        return "-"
-
-    @admin.display(description="Request ID")
-    def request_id_link(self, obj):
-        if obj.request_id:
-            return format_html('<code>{}</code>', obj.request_id)
-        return "-"
-
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
         return queryset.select_related()
+

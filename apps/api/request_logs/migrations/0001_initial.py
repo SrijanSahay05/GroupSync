@@ -152,16 +152,11 @@ class Migration(migrations.Migration):
                 "verbose_name_plural": "Log Entries",
                 "ordering": ["-created_at"],
                 "indexes": [
-                    models.Index(fields=["level", "created_at"]),
-                    models.Index(fields=["logger", "level"]),
-                    models.Index(fields=["request_id"]),
-                    models.Index(fields=["user_id"]),
-                    models.Index(fields=["path"]),
-                    models.Index(
-                        name="log_entry_extra_data_idx",
-                        fields=["extra_data"],
-                        opclasses=["jsonb_path_ops"],
-                    ),
+                    models.Index(fields=["level", "created_at"], name="reqlog_level_created_idx"),
+                    models.Index(fields=["logger", "level"], name="reqlog_logger_level_idx"),
+                    models.Index(fields=["request_id"], name="reqlog_request_id_idx"),
+                    models.Index(fields=["user_id"], name="reqlog_user_id_idx"),
+                    models.Index(fields=["path"], name="reqlog_path_idx"),
                 ],
                 "constraints": [
                     models.CheckConstraint(
@@ -178,10 +173,11 @@ class Migration(migrations.Migration):
                     "logentry_ptr",
                     models.OneToOneField(
                         auto_created=True,
+                        on_delete=models.CASCADE,
                         parent_link=True,
                         primary_key=True,
                         serialize=False,
-                        to="logging.logentry",
+                        to="request_logs.logentry",
                     ),
                 ),
                 (
@@ -228,6 +224,6 @@ class Migration(migrations.Migration):
                 "verbose_name": "Audit Log",
                 "verbose_name_plural": "Audit Logs",
             },
-            bases=("logging.logentry",),
+            bases=("request_logs.logentry",),
         ),
     ]

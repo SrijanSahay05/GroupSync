@@ -37,7 +37,8 @@ LOCAL_APPS = [
     "accounts",
     "core",
     "health",
-    "logging",
+    "request_logs",
+    "groupsync",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -207,10 +208,14 @@ CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 # ── Agents Service ─────────────────────────────────────────────────────────
 AGENTS_BASE_URL = os.environ.get("AGENTS_BASE_URL", "http://agents:8001")
 
-# ── Logging ────────────────────────────────────────────────────────────────
-import os
+# ── TBO Hotel API ───────────────────────────────────────────────────────────
+TBO_API_BASE_URL = os.environ.get("TBO_API_BASE_URL", "http://api.tbotechnology.in/TBOHolidays_HotelAPI")
+TBO_USERNAME = os.environ.get("TBO_USERNAME", "")
+TBO_PASSWORD = os.environ.get("TBO_PASSWORD", "")
+TBO_MOCK_MODE = os.environ.get("TBO_MOCK_MODE", "false").lower() in ("true", "1", "yes")
 
-from .logging import LOGGING, LOG_LEVEL, get_logging_config
+# ── Logging ────────────────────────────────────────────────────────────────
+from config.logging import LOGGING, LOG_LEVEL, get_logging_config  # noqa: E402
 
 # Override with environment variables for additional control
 LOG_JSON = os.environ.get("LOG_JSON", "true").lower() == "true"

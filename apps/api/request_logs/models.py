@@ -8,10 +8,10 @@ from typing import Any, Dict, Optional
 from django.db import models
 from django.utils import timezone
 
-from core.models import SoftDeleteModel, TimeStampedModel
+from core.models import SoftDeleteModel
 
 
-class LogEntry(TimeStampedModel, SoftDeleteModel):
+class LogEntry(SoftDeleteModel):
     """
     Database-backed log entry model.
 
@@ -117,13 +117,11 @@ class LogEntry(TimeStampedModel, SoftDeleteModel):
         verbose_name_plural = "Log Entries"
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["level", "created_at"]),
-            models.Index(fields=["logger", "level"]),
-            models.Index(fields=["request_id"]),
-            models.Index(fields=["user_id"]),
-            models.Index(fields=["path"]),
-            # GIN index for JSONB queries (PostgreSQL)
-            models.Index(name="log_entry_extra_data_idx", fields=["extra_data"], opclasses=["jsonb_path_ops"]),
+            models.Index(fields=["level", "created_at"], name="reqlog_level_created_idx"),
+            models.Index(fields=["logger", "level"], name="reqlog_logger_level_idx"),
+            models.Index(fields=["request_id"], name="reqlog_request_id_idx"),
+            models.Index(fields=["user_id"], name="reqlog_user_id_idx"),
+            models.Index(fields=["path"], name="reqlog_path_idx"),
         ]
         constraints = [
             models.CheckConstraint(

@@ -9,7 +9,7 @@ class LoggingConfig(AppConfig):
     """Logging application configuration."""
 
     default_auto_field = "django.db.models.BigAutoField"
-    name = "logging"
+    name = "request_logs"
     verbose_name = "Logging"
 
     def ready(self):
