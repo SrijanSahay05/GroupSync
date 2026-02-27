@@ -32,7 +32,7 @@ celery_logger.setLevel(logging.INFO)
 def setup_task_logger(logger, *args, **kwargs):
     """Set up structured logging for celery tasks."""
     # Add request ID filter to task loggers
-    from .filters import RequestIdFilter
+    from request_logs.filters import RequestIdFilter
 
     request_id_filter = RequestIdFilter()
     logger.addHandler(logging.StreamHandler())
