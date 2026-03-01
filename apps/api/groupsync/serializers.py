@@ -20,6 +20,7 @@ class PackageSummarySerializer(serializers.ModelSerializer):
             "cancel_policies", "max_rooms", "booked_rooms", "available_rooms",
             "is_sold_out", "num_nights",
             "max_adults", "max_children", "max_child_age",
+            "max_rooms_per_guest",
         ]
 
 
@@ -35,8 +36,17 @@ class EventSerializer(serializers.ModelSerializer):
             "guest_nationality", "start_date", "end_date", "validity_date",
             "private_link", "status", "description", "packages",
             "created_by", "is_expired", "created_at",
+            "primary_color", "secondary_color",
         ]
         read_only_fields = ["private_link", "created_at"]
+
+    def validate_guest_nationality(self, value):
+        value = value.strip().upper()
+        if len(value) != 2 or not value.isalpha():
+            raise serializers.ValidationError(
+                "Guest nationality must be a 2-letter ISO alpha-2 country code (e.g. IN, AE, GB)."
+            )
+        return value
 
 
 class EventListSerializer(serializers.ModelSerializer):
@@ -74,6 +84,7 @@ class PackageSerializer(serializers.ModelSerializer):
             "recommended_selling_rate", "supplements", "cancel_policies",
             "max_rooms", "booked_rooms", "available_rooms", "is_sold_out",
             "max_adults", "max_children", "max_child_age",
+            "max_rooms_per_guest",
         ]
         read_only_fields = ["booked_rooms"]
 

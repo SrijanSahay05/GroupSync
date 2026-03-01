@@ -23,6 +23,8 @@ export interface Event {
   created_at: string
   package_count?: number
   booking_count?: number
+  primary_color: string
+  secondary_color: string
 }
 
 export interface Package {
@@ -50,6 +52,7 @@ export interface Package {
   max_adults: number
   max_children: number
   max_child_age: number
+  max_rooms_per_guest: number
 }
 
 export interface Supplement {
@@ -163,6 +166,10 @@ export const tboApi = {
     pax_rooms: { Adults: number; Children: number; ChildrenAges: number[] }[]
     filters?: Record<string, unknown>
   }) => apiClient.post<TBOHotelResult[]>('/tbo/search/', payload).then((r) => r.data),
+
+  /** Creates a demo TBOHotelCache entry and returns fake room results for demo events */
+  demoSearch: (payload: { hotel_name: string; city_name: string; num_nights: number }) =>
+    apiClient.post<TBOHotelResult[]>('/tbo/demo-search/', payload).then((r) => r.data),
 }
 
 // ── Event APIs ────────────────────────────────────────────────────────────
@@ -187,6 +194,22 @@ export const eventsApi = {
     apiClient.get<Booking[]>(`/events/${id}/guests/`).then((r) => r.data),
 
   exportUrl: (id: string) => `/api/events/${id}/export/`,
+
+  invite: (eventId: string, guests: { name: string; email: string }[]) =>
+    apiClient
+      .post<{ created: number; updated: number; total: number }>(`/events/${eventId}/invite/`, { guests })
+      .then((r) => r.data),
+
+  /** Upload a CSV file (name,email or plain email list) as the guest allowlist */
+  inviteCsv: (eventId: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiClient
+      .post<{ created: number; updated: number; total: number }>(`/events/${eventId}/invite/`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data)
+  },
 }
 
 // ── Package APIs ──────────────────────────────────────────────────────────
@@ -219,9 +242,14 @@ export const bookingsApi = {
 
 export const guestApi = {
   getEvent: (privateLink: string) =>
-    apiClient.get<{ event: Event; hotel_images: string[]; hotel_description: string }>(
-      `/book/${privateLink}/`
-    ).then((r) => r.data),
+    apiClient.get<{
+      event: Event
+      hotel_images: string[]
+      hotel_description: string
+      hotel_name: string
+      hotel_rating: string
+      hotel_address: string
+    }>(`/book/${privateLink}/`).then((r) => r.data),
 
   prebook: (privateLink: string, booking_code: string, payment_mode = 'Limit') =>
     apiClient.post(`/book/${privateLink}/prebook/`, { booking_code, payment_mode }).then((r) => r.data),
@@ -248,6 +276,12 @@ export const guestApi = {
 
   getBookingConfirmation: (privateLink: string, bookingId: string) =>
     apiClient.get<Booking>(`/book/${privateLink}/confirm/${bookingId}/`).then((r) => r.data),
+
+  /** Verify whether an email is on the guest allowlist for this event */
+  verifyEmail: (privateLink: string, email: string) =>
+    apiClient
+      .post<{ allowed: boolean }>(`/book/${privateLink}/verify-email/`, { email })
+      .then((r) => r.data),
 }
 
 // ── AI Event Ingestion ────────────────────────────────────────────────────────

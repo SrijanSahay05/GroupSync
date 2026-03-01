@@ -13,7 +13,7 @@ import { useMutation } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ChevronLeft, Loader2, AlertTriangle, CheckCircle,
-  PlusCircle, Trash2, User, Baby,
+  PlusCircle, Trash2, User, Baby, CreditCard, Lock, ShieldCheck,
 } from 'lucide-react'
 import { guestApi, type Package, type CustomerDetail, type GuestName } from '@/api/groupsync'
 import { Button } from '@/components/ui/button'
@@ -286,15 +286,34 @@ export default function BookingForm() {
   const maxChildren = pkg?.max_children ?? 2
   const maxChildAge = pkg?.max_child_age ?? 12
 
-  const [email, setEmail] = useState('')
+  const verifiedEmail: string | undefined = location.state?.verifiedEmail
+  const [email, setEmail] = useState(verifiedEmail ?? '')
   const [phone, setPhone] = useState('')
   const [numRooms, setNumRooms] = useState(1)
   const [rooms, setRooms] = useState<RoomDetail[]>([defaultRoom()])
   const [apiError, setApiError] = useState('')
+  const [showPayment, setShowPayment] = useState(false)
+
+  // Mock card fields — not validated, just for UI fidelity
+  const [cardNumber, setCardNumber] = useState('')
+  const [cardName, setCardName] = useState('')
+  const [cardExpiry, setCardExpiry] = useState('')
+  const [cardCvv, setCardCvv] = useState('')
+
+  const formatCardNumber = (raw: string) =>
+    raw.replace(/\D/g, '').slice(0, 16).replace(/(.{4})/g, '$1 ').trim()
+
+  const formatExpiry = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 4)
+    return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits
+  }
 
   // Sync rooms array length when numRooms changes
   const handleNumRoomsChange = (n: number) => {
-    const clamped = Math.max(1, Math.min(n, pkg?.available_rooms ?? 10, 10))
+    const perGuestLimit = pkg?.max_rooms_per_guest && pkg.max_rooms_per_guest > 0
+      ? pkg.max_rooms_per_guest
+      : Infinity
+    const clamped = Math.max(1, Math.min(n, pkg?.available_rooms ?? 10, 10, perGuestLimit))
     setNumRooms(clamped)
     setRooms((prev) => {
       if (clamped > prev.length) {
@@ -431,13 +450,21 @@ export default function BookingForm() {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-sm font-medium">Email *</label>
+                  <label className="text-sm font-medium flex items-center gap-1.5">
+                    Email *
+                    {verifiedEmail && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400 px-1.5 py-0.5 text-xs font-normal">
+                        <CheckCircle className="h-3 w-3" /> Verified
+                      </span>
+                    )}
+                  </label>
                   <Input
                     type="email"
                     placeholder="you@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="h-9"
+                    readOnly={!!verifiedEmail}
+                    className={`h-9 ${verifiedEmail ? 'bg-muted cursor-not-allowed' : ''}`}
                   />
                 </div>
                 <div className="space-y-1">
@@ -457,7 +484,11 @@ export default function BookingForm() {
                   <Input
                     type="number"
                     min={1}
-                    max={Math.min(pkg.available_rooms, 10)}
+                    max={Math.min(
+                      pkg.available_rooms,
+                      10,
+                      pkg.max_rooms_per_guest > 0 ? pkg.max_rooms_per_guest : 10
+                    )}
                     value={numRooms}
                     onChange={(e) => handleNumRoomsChange(+e.target.value)}
                     className="w-24 h-9"
@@ -466,6 +497,9 @@ export default function BookingForm() {
                     {pkg.available_rooms} room{pkg.available_rooms !== 1 ? 's' : ''} available
                   </p>
                 </div>
+                {pkg.max_rooms_per_guest > 0 && (
+                  <p className="text-xs text-amber-600">Max {pkg.max_rooms_per_guest} room{pkg.max_rooms_per_guest !== 1 ? 's' : ''} per guest</p>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -497,7 +531,7 @@ export default function BookingForm() {
             </CardContent>
           </Card>
 
-          {/* Total & submit */}
+          {/* Total & proceed to payment */}
           <Card>
             <CardContent className="flex items-center justify-between p-4">
               <div>
@@ -510,28 +544,156 @@ export default function BookingForm() {
                 <p className="text-xs text-muted-foreground">+ taxes and charges</p>
               </div>
               <div className="space-y-2 text-right">
-                {apiError && (
-                  <p className="text-xs text-destructive max-w-xs">{apiError}</p>
-                )}
                 <Button
                   size="lg"
-                  disabled={!isValid || confirmMutation.isPending}
-                  onClick={() => {
-                    setApiError('')
-                    confirmMutation.mutate()
-                  }}
+                  disabled={!isValid}
+                  onClick={() => { setApiError(''); setShowPayment(true) }}
                 >
-                  {confirmMutation.isPending ? (
-                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Confirming...</>
-                  ) : (
-                    <><CheckCircle className="mr-2 h-4 w-4" /> Confirm Booking</>
-                  )}
+                  <CreditCard className="mr-2 h-4 w-4" /> Proceed to Pay
                 </Button>
               </div>
             </CardContent>
           </Card>
         </motion.div>
       </div>
+
+      {/* ── Payment Overlay ── */}
+      <AnimatePresence>
+        {showPayment && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
+            onClick={(e) => { if (e.target === e.currentTarget && !confirmMutation.isPending) setShowPayment(false) }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              className="w-full max-w-md rounded-2xl bg-background shadow-2xl overflow-hidden"
+            >
+              {/* Header */}
+              <div className="bg-primary px-6 py-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <CreditCard className="h-5 w-5 text-primary-foreground/80" />
+                    <p className="text-sm font-semibold text-primary-foreground">Secure Payment</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1">
+                    <ShieldCheck className="h-3.5 w-3.5 text-white/80" />
+                    <span className="text-xs text-white/80">256-bit SSL</span>
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <p className="text-xs text-primary-foreground/60 uppercase tracking-wider">Amount Due</p>
+                  <p className="text-4xl font-bold text-primary-foreground mt-0.5">
+                    ₹{(parseFloat(pkg.selling_price) * numRooms).toLocaleString()}
+                  </p>
+                  <p className="text-xs text-primary-foreground/50 mt-1">
+                    {numRooms} × {pkg.name}
+                  </p>
+                </div>
+              </div>
+
+              {/* Card form */}
+              <div className="px-6 py-5 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Card Number</label>
+                  <div className="relative">
+                    <Input
+                      placeholder="1234 5678 9012 3456"
+                      value={cardNumber}
+                      onChange={(e) => setCardNumber(formatCardNumber(e.target.value))}
+                      inputMode="numeric"
+                      maxLength={19}
+                      className="pr-10 font-mono tracking-widest h-10"
+                    />
+                    <CreditCard className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground/40" />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Cardholder Name</label>
+                  <Input
+                    placeholder="Name on card"
+                    value={cardName}
+                    onChange={(e) => setCardName(e.target.value)}
+                    className="h-10 uppercase"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Expiry</label>
+                    <Input
+                      placeholder="MM/YY"
+                      value={cardExpiry}
+                      onChange={(e) => setCardExpiry(formatExpiry(e.target.value))}
+                      inputMode="numeric"
+                      maxLength={5}
+                      className="h-10 font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">CVV</label>
+                    <div className="relative">
+                      <Input
+                        placeholder="•••"
+                        value={cardCvv}
+                        onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        inputMode="numeric"
+                        maxLength={4}
+                        type="password"
+                        className="h-10 font-mono"
+                      />
+                      <Lock className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground/30" />
+                    </div>
+                  </div>
+                </div>
+
+                {apiError && (
+                  <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
+                    <p className="text-xs text-destructive flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {apiError}
+                    </p>
+                  </div>
+                )}
+
+                <Button
+                  className="w-full h-11 text-base font-semibold"
+                  disabled={confirmMutation.isPending}
+                  onClick={() => {
+                    setApiError('')
+                    confirmMutation.mutate()
+                  }}
+                >
+                  {confirmMutation.isPending ? (
+                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Processing...</>
+                  ) : (
+                    <>
+                      <Lock className="mr-2 h-4 w-4" />
+                      Pay ₹{(parseFloat(pkg.selling_price) * numRooms).toLocaleString()}
+                    </>
+                  )}
+                </Button>
+
+                {!confirmMutation.isPending && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPayment(false)}
+                    className="w-full text-xs text-muted-foreground hover:text-foreground transition-colors py-1"
+                  >
+                    ← Back to booking details
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

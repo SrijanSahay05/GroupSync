@@ -8,7 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import {
   Copy, ExternalLink, Download, Users, Package, TrendingUp,
-  CheckCircle, XCircle, AlertCircle, Loader2, Search,
+  CheckCircle, XCircle, AlertCircle, Loader2, Search, UserPlus, X,
 } from 'lucide-react'
 import { eventsApi, bookingsApi, type Booking, type DashboardData } from '@/api/groupsync'
 import Navbar from '@/components/layout/Navbar'
@@ -118,6 +118,8 @@ export default function EventDashboard() {
   const toast = useToast()
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [showInvitePanel, setShowInvitePanel] = useState(false)
+  const [inviteText, setInviteText] = useState('')
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['event-dashboard', id],
@@ -137,6 +139,39 @@ export default function EventDashboard() {
     },
     onSettled: () => setCancellingId(null),
   })
+
+  const inviteMutation = useMutation({
+    mutationFn: (guests: { name: string; email: string }[]) =>
+      eventsApi.invite(id!, guests),
+    onSuccess: (result) => {
+      toast.success(
+        'Invites sent',
+        `${result.created} new guest${result.created !== 1 ? 's' : ''} added, ${result.updated} updated.`
+      )
+      setShowInvitePanel(false)
+      setInviteText('')
+    },
+    onError: () => {
+      toast.error('Invite failed', 'Could not send invites. Please try again.')
+    },
+  })
+
+  const handleInviteSubmit = () => {
+    const lines = inviteText.split('\n').map((l) => l.trim()).filter(Boolean)
+    const guests = lines.flatMap((line) => {
+      const parts = line.split(',').map((s) => s.trim())
+      if (parts.length >= 2) {
+        const [name, email] = parts
+        if (name && email.includes('@')) return [{ name, email }]
+      }
+      return []
+    })
+    if (guests.length === 0) {
+      toast.error('No valid guests', 'Format: Name, email@example.com — one per line.')
+      return
+    }
+    inviteMutation.mutate(guests)
+  }
 
   const copyLink = () => {
     if (!data) return
@@ -194,6 +229,10 @@ export default function EventDashboard() {
             <Button size="sm" variant="outline" onClick={copyLink}>
               <Copy className="mr-1.5 h-3.5 w-3.5" />
               Copy Link
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setShowInvitePanel(true)}>
+              <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+              Invite Guests
             </Button>
             {event.status === 'live' && (
               <Button asChild size="sm" variant="outline">
@@ -302,6 +341,47 @@ export default function EventDashboard() {
           </Card>
         </div>
       </main>
+
+      {/* Invite Guests Panel */}
+      {showInvitePanel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <Card className="w-full max-w-md">
+            <CardHeader className="pb-2">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-base">Invite Guests</CardTitle>
+                <button
+                  className="rounded p-1 text-muted-foreground hover:text-foreground"
+                  onClick={() => setShowInvitePanel(false)}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                One guest per line: <span className="font-mono">Name, email@example.com</span>
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <textarea
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm min-h-[140px] font-mono"
+                placeholder={"Jane Smith, jane@example.com\nJohn Doe, john@example.com"}
+                value={inviteText}
+                onChange={(e) => setInviteText(e.target.value)}
+              />
+              <Button
+                className="w-full"
+                disabled={!inviteText.trim() || inviteMutation.isPending}
+                onClick={handleInviteSubmit}
+              >
+                {inviteMutation.isPending ? (
+                  <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</>
+                ) : (
+                  <><UserPlus className="mr-2 h-4 w-4" /> Send Invites</>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }

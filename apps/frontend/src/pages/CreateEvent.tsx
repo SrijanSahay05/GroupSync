@@ -5,11 +5,11 @@
  * Step 3: Define packages from search results
  * Step 4: Review & publish
  */
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronRight, ChevronLeft, Search, Loader2, CheckCircle } from 'lucide-react'
+import { ChevronRight, ChevronLeft, Search, Loader2, CheckCircle, Upload, X, Users, Sparkles } from 'lucide-react'
 import { tboApi, eventsApi, packagesApi, type TBOHotelResult, type TBORoomResult, type ExtractedEventData } from '@/api/groupsync'
 import Navbar from '@/components/layout/Navbar'
 import { Button } from '@/components/ui/button'
@@ -34,11 +34,16 @@ function StepEventDetails({
   data,
   onChange,
   onNext,
+  guestCsvFile,
+  onGuestCsvChange,
 }: {
   data: EventFormData
   onChange: (d: Partial<EventFormData>) => void
   onNext: () => void
+  guestCsvFile: File | null
+  onGuestCsvChange: (file: File | null) => void
 }) {
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const isValid =
     data.name && data.start_date && data.end_date && data.validity_date && data.guest_nationality
 
@@ -119,6 +124,52 @@ function StepEventDetails({
           onChange={(e) => onChange({ description: e.target.value })}
         />
       </div>
+
+      {/* Guest List CSV */}
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Users className="h-4 w-4 text-muted-foreground" />
+          <label className="text-sm font-medium">Guest List (optional)</label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Upload a CSV with guest emails. Only listed guests will be able to book.
+          Accepted formats: <code className="rounded bg-muted px-1">email</code> column, or{' '}
+          <code className="rounded bg-muted px-1">name,email</code> columns, or plain email-per-line.
+        </p>
+        {guestCsvFile ? (
+          <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
+            <CheckCircle className="h-4 w-4 text-primary shrink-0" />
+            <span className="text-sm flex-1 truncate">{guestCsvFile.name}</span>
+            <button
+              type="button"
+              onClick={() => {
+                onGuestCsvChange(null)
+                if (fileInputRef.current) fileInputRef.current.value = ''
+              }}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-input px-3 py-3 text-sm text-muted-foreground hover:border-primary hover:text-primary transition-colors"
+          >
+            <Upload className="h-4 w-4" />
+            Click to upload guest list CSV
+          </button>
+        )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(e) => onGuestCsvChange(e.target.files?.[0] ?? null)}
+        />
+      </div>
+
       <Button className="w-full" disabled={!isValid} onClick={onNext}>
         Next: Search Hotels <ChevronRight className="ml-2 h-4 w-4" />
       </Button>
@@ -144,6 +195,7 @@ function StepHotelSearch({
   onHotelCodeSelected,
   onNext,
   onBack,
+  ingestData,
 }: {
   eventData: EventFormData
   state: HotelSearchState
@@ -151,6 +203,7 @@ function StepHotelSearch({
   onHotelCodeSelected: (code: string, cityCode: string) => void
   onNext: () => void
   onBack: () => void
+  ingestData?: ExtractedEventData | null
 }) {
   const { data: countries, isLoading: countriesLoading } = useQuery({
     queryKey: ['tbo-countries'],
@@ -188,6 +241,24 @@ function StepHotelSearch({
         ],
       }),
     onSuccess: (results) => onChange({ results }),
+  })
+
+  const numNights = eventData.start_date && eventData.end_date
+    ? Math.max(1, Math.ceil((new Date(eventData.end_date).getTime() - new Date(eventData.start_date).getTime()) / (1000 * 60 * 60 * 24)))
+    : 1
+
+  const demoSearchMutation = useMutation({
+    mutationFn: () =>
+      tboApi.demoSearch({
+        hotel_name: ingestData?.hotel_name_hint || eventData.venue_name || 'Hotel',
+        city_name: ingestData?.city_name_hint || '',
+        num_nights: numNights,
+      }),
+    onSuccess: (results) => {
+      const demoHotelCode = results[0]?.HotelCode ?? ''
+      onHotelCodeSelected(demoHotelCode, 'DEMO')
+      onChange({ results, hotel_code: demoHotelCode, city_code: 'DEMO' })
+    },
   })
 
   return (
@@ -299,6 +370,37 @@ function StepHotelSearch({
         </div>
       )}
 
+      {/* Fallback: add the property directly if it's not returned by live search */}
+      {(ingestData?.hotel_name_hint || eventData.venue_name) && state.results.length === 0 && (
+        <div className="rounded-md border border-dashed border-border p-3 space-y-2">
+          <p className="text-xs font-medium flex items-center gap-1.5 text-muted-foreground">
+            <Sparkles className="h-3.5 w-3.5" />
+            Property not found in live search?
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Add{' '}
+            <strong className="text-foreground">{ingestData?.hotel_name_hint || eventData.venue_name}</strong>{' '}
+            directly and configure room packages in the next step.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => demoSearchMutation.mutate()}
+            disabled={demoSearchMutation.isPending}
+          >
+            {demoSearchMutation.isPending ? (
+              <><Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> Adding property...</>
+            ) : (
+              <><Sparkles className="mr-2 h-3.5 w-3.5" /> Add Property & Set Up Packages</>
+            )}
+          </Button>
+          {demoSearchMutation.isError && (
+            <p className="text-xs text-destructive">Could not add property. Please try again.</p>
+          )}
+        </div>
+      )}
+
       <Button variant="ghost" className="w-full" onClick={onBack}>
         <ChevronLeft className="mr-2 h-4 w-4" /> Back
       </Button>
@@ -314,6 +416,10 @@ interface PendingPackage {
   hotel: TBOHotelResult
   max_rooms: number
   selling_price: string
+  max_rooms_per_guest?: number
+  max_adults: number
+  max_children: number
+  max_child_age: number
 }
 
 function StepDefinePackages({
@@ -371,35 +477,85 @@ function StepDefinePackages({
 
                   {selected && pkg && (
                     <div
-                      className="mt-3 grid grid-cols-3 gap-2"
+                      className="mt-3 space-y-2"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="space-y-1">
-                        <label className="text-xs text-muted-foreground">Package Name</label>
-                        <Input
-                          className="h-7 text-xs"
-                          value={pkg.name}
-                          onChange={(e) => onUpdate(idx, { name: e.target.value })}
-                        />
+                      {/* Row 1 — pricing & inventory */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Package Name</label>
+                          <Input
+                            className="h-7 text-xs"
+                            value={pkg.name}
+                            onChange={(e) => onUpdate(idx, { name: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Selling Price (₹)</label>
+                          <Input
+                            className="h-7 text-xs"
+                            type="number"
+                            value={pkg.selling_price}
+                            onChange={(e) => onUpdate(idx, { selling_price: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Max Rooms</label>
+                          <Input
+                            className="h-7 text-xs"
+                            type="number"
+                            min={1}
+                            value={pkg.max_rooms}
+                            onChange={(e) => onUpdate(idx, { max_rooms: +e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Max Rooms/Guest</label>
+                          <Input
+                            className="h-7 text-xs"
+                            type="number"
+                            min={0}
+                            placeholder="0 = unlimited"
+                            value={pkg.max_rooms_per_guest ?? 0}
+                            onChange={(e) => onUpdate(idx, { max_rooms_per_guest: +e.target.value })}
+                          />
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-xs text-muted-foreground">Selling Price (₹)</label>
-                        <Input
-                          className="h-7 text-xs"
-                          type="number"
-                          value={pkg.selling_price}
-                          onChange={(e) => onUpdate(idx, { selling_price: e.target.value })}
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-xs text-muted-foreground">Max Rooms</label>
-                        <Input
-                          className="h-7 text-xs"
-                          type="number"
-                          min={1}
-                          value={pkg.max_rooms}
-                          onChange={(e) => onUpdate(idx, { max_rooms: +e.target.value })}
-                        />
+                      {/* Row 2 — occupancy limits per room */}
+                      <div className="grid grid-cols-3 gap-2 border-t border-border/50 pt-2">
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Max Adults/Room</label>
+                          <Input
+                            className="h-7 text-xs"
+                            type="number"
+                            min={1}
+                            max={6}
+                            value={pkg.max_adults}
+                            onChange={(e) => onUpdate(idx, { max_adults: +e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Max Children/Room</label>
+                          <Input
+                            className="h-7 text-xs"
+                            type="number"
+                            min={0}
+                            max={4}
+                            value={pkg.max_children}
+                            onChange={(e) => onUpdate(idx, { max_children: +e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs text-muted-foreground">Max Child Age</label>
+                          <Input
+                            className="h-7 text-xs"
+                            type="number"
+                            min={1}
+                            max={17}
+                            value={pkg.max_child_age}
+                            onChange={(e) => onUpdate(idx, { max_child_age: +e.target.value })}
+                          />
+                        </div>
                       </div>
                     </div>
                   )}
@@ -428,12 +584,14 @@ function StepDefinePackages({
 function StepReview({
   eventData,
   packages,
+  guestCsvFile,
   onSubmit,
   onBack,
   isSubmitting,
 }: {
   eventData: EventFormData
   packages: PendingPackage[]
+  guestCsvFile: File | null
   onSubmit: () => void
   onBack: () => void
   isSubmitting: boolean
@@ -461,18 +619,36 @@ function StepReview({
             <span className="text-muted-foreground">Status</span>
             <span className="capitalize">{eventData.status}</span>
           </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Guest List</span>
+            <span>
+              {guestCsvFile ? (
+                <span className="text-primary text-xs font-medium flex items-center gap-1">
+                  <CheckCircle className="h-3.5 w-3.5" /> {guestCsvFile.name}
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-xs">Open (no restriction)</span>
+              )}
+            </span>
+          </div>
         </CardContent>
       </Card>
 
       <div className="space-y-2">
         <p className="text-sm font-medium">{packages.length} Package(s)</p>
         {packages.map((p, i) => (
-          <div key={i} className="rounded-md border p-3 text-sm">
+          <div key={i} className="rounded-md border p-3 text-sm space-y-1">
             <div className="flex justify-between">
               <span className="font-medium">{p.name}</span>
               <span>₹{parseFloat(p.selling_price).toLocaleString()}</span>
             </div>
-            <p className="text-xs text-muted-foreground">{p.room.Name} · Max {p.max_rooms} rooms</p>
+            <p className="text-xs text-muted-foreground">{p.room.Name} · {p.max_rooms} rooms</p>
+            <p className="text-xs text-muted-foreground">
+              Per room: {p.max_adults} adult{p.max_adults !== 1 ? 's' : ''}
+              {p.max_children > 0
+                ? `, ${p.max_children} child${p.max_children !== 1 ? 'ren' : ''} ≤${p.max_child_age} yrs`
+                : ', no children'}
+            </p>
           </div>
         ))}
       </div>
@@ -511,10 +687,13 @@ export default function CreateEvent() {
     status: 'live',
   })
 
+  const [ingestData, setIngestData] = useState<ExtractedEventData | null>(null)
+
   // ── Pre-fill from AI Ingestion ──────────────────────────────────────────────
   useEffect(() => {
     const ingest = location.state?.ingestData as ExtractedEventData | undefined
     if (ingest) {
+      setIngestData(ingest)
       setEventData((prev) => ({
         ...prev,
         name: ingest.name || prev.name,
@@ -542,6 +721,7 @@ export default function CreateEvent() {
   const [selectedHotelCode, setSelectedHotelCode] = useState('')
   const [selectedCityCode, setSelectedCityCode] = useState('')
   const [packages, setPackages] = useState<PendingPackage[]>([])
+  const [guestCsvFile, setGuestCsvFile] = useState<File | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const createEventMutation = useMutation({ mutationFn: eventsApi.create })
@@ -558,6 +738,9 @@ export default function CreateEvent() {
           hotel,
           max_rooms: 10,
           selling_price: String(Math.ceil(room.TotalFare * 1.1)),
+          max_adults: room.MaxAdults ?? 2,
+          max_children: room.MaxChildren ?? 2,
+          max_child_age: room.MaxChildAge ?? 12,
         },
       ]
     })
@@ -584,6 +767,11 @@ export default function CreateEvent() {
       })
 
       // Create packages
+      const numNights =
+        Math.ceil(
+          (new Date(eventData.end_date).getTime() - new Date(eventData.start_date).getTime()) /
+          (1000 * 60 * 60 * 24)
+        ) || 1
       for (const pkg of packages) {
         await packagesApi.create(event.id, {
           name: pkg.name,
@@ -600,15 +788,21 @@ export default function CreateEvent() {
           supplements: pkg.room.Supplements ?? [],
           cancel_policies: pkg.room.CancelPolicies ?? [],
           max_rooms: pkg.max_rooms,
-          max_adults: pkg.room.MaxAdults ?? 2,
-          max_children: pkg.room.MaxChildren ?? 2,
-          max_child_age: pkg.room.MaxChildAge ?? 12,
-          num_nights:
-            Math.ceil(
-              (new Date(eventData.end_date).getTime() - new Date(eventData.start_date).getTime()) /
-              (1000 * 60 * 60 * 24)
-            ) || 1,
+          max_rooms_per_guest: pkg.max_rooms_per_guest ?? 0,
+          max_adults: pkg.max_adults,
+          max_children: pkg.max_children,
+          max_child_age: pkg.max_child_age,
+          num_nights: numNights,
         })
+      }
+
+      // Upload guest list CSV if provided
+      if (guestCsvFile) {
+        try {
+          await eventsApi.inviteCsv(event.id, guestCsvFile)
+        } catch (csvErr) {
+          console.error('Guest list upload failed (event was still created)', csvErr)
+        }
       }
 
       navigate(`/dashboard/event/${event.id}`)
@@ -657,6 +851,8 @@ export default function CreateEvent() {
                     data={eventData}
                     onChange={(d) => setEventData((p) => ({ ...p, ...d }))}
                     onNext={() => setStep(1)}
+                    guestCsvFile={guestCsvFile}
+                    onGuestCsvChange={setGuestCsvFile}
                   />
                 )}
                 {step === 1 && (
@@ -667,6 +863,7 @@ export default function CreateEvent() {
                     onHotelCodeSelected={handleHotelCodeSelected}
                     onNext={() => setStep(2)}
                     onBack={() => setStep(0)}
+                    ingestData={ingestData}
                   />
                 )}
                 {step === 2 && (
@@ -683,6 +880,7 @@ export default function CreateEvent() {
                   <StepReview
                     eventData={eventData}
                     packages={packages}
+                    guestCsvFile={guestCsvFile}
                     onSubmit={handleSubmit}
                     onBack={() => setStep(2)}
                     isSubmitting={isSubmitting}

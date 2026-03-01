@@ -6,6 +6,8 @@ from django.urls import path
 from .views import (
     BookingCancelView,
     BookingDetailView,
+    DemoHotelSearchView,
+    EventBulkInviteView,
     EventDashboardView,
     EventDetailView,
     EventExportView,
@@ -15,6 +17,7 @@ from .views import (
     EventListCreateView,
     GuestBookingConfirmationView,
     GuestConfirmBookingView,
+    GuestEmailVerifyView,
     GuestEventView,
     GuestPreBookView,
     PackageDetailView,
@@ -33,6 +36,7 @@ urlpatterns = [
     path("tbo/hotels/", TBOHotelListView.as_view(), name="tbo-hotels"),
     path("tbo/hotel-details/", TBOHotelDetailsView.as_view(), name="tbo-hotel-details"),
     path("tbo/search/", TBOSearchView.as_view(), name="tbo-search"),
+    path("tbo/demo-search/", DemoHotelSearchView.as_view(), name="tbo-demo-search"),
 
     # ── Events ──────────────────────────────────────────────────────────────
     path("events/", EventListCreateView.as_view(), name="event-list-create"),
@@ -40,6 +44,7 @@ urlpatterns = [
     path("events/<uuid:pk>/dashboard/", EventDashboardView.as_view(), name="event-dashboard"),
     path("events/<uuid:event_id>/guests/", EventGuestListView.as_view(), name="event-guests"),
     path("events/<uuid:event_id>/export/", EventExportView.as_view(), name="event-export"),
+    path("events/<uuid:event_id>/invite/", EventBulkInviteView.as_view(), name="event-invite"),
 
     # ── AI Event Ingestion ───────────────────────────────────────────────────
     path("events/ingest/", EventIngestView.as_view(), name="event-ingest"),
@@ -55,6 +60,7 @@ urlpatterns = [
 
     # ── Guest Microsite (No auth) ────────────────────────────────────────────
     path("book/<slug:private_link>/", GuestEventView.as_view(), name="guest-event"),
+    path("book/<slug:private_link>/verify-email/", GuestEmailVerifyView.as_view(), name="guest-verify-email"),
     path("book/<slug:private_link>/prebook/", GuestPreBookView.as_view(), name="guest-prebook"),
     path("book/<slug:private_link>/confirm/", GuestConfirmBookingView.as_view(), name="guest-confirm"),
     path(

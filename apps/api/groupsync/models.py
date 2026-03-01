@@ -30,6 +30,8 @@ class Event(TimeStampedModel):
     created_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name="events")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     description = models.TextField(blank=True)
+    primary_color = models.CharField(max_length=7, default="#6d28d9", help_text="Hex color for guest microsite branding")
+    secondary_color = models.CharField(max_length=7, default="#4c1d95", help_text="Hex secondary color")
 
     class Meta:
         ordering = ["-created_at"]
@@ -77,6 +79,10 @@ class Package(TimeStampedModel):
 
     # Inventory
     max_rooms = models.PositiveIntegerField(default=1)
+    max_rooms_per_guest = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Max rooms a single guest can book (0 = unlimited)"
+    )
     max_adults = models.PositiveSmallIntegerField(default=2, help_text="Max adults per room (from TBO)")
     max_children = models.PositiveSmallIntegerField(default=2, help_text="Max children per room (from TBO)")
     max_child_age = models.PositiveSmallIntegerField(default=12, help_text="Max age for a child guest (from TBO)")
@@ -154,6 +160,26 @@ class Guest(TimeStampedModel):
 
     def __str__(self):
         return f"{self.name} <{self.email}>"
+
+
+class InventoryLedger(TimeStampedModel):
+    class Action(models.TextChoices):
+        BOOK = "book", "Book"
+        CANCEL = "cancel", "Cancel"
+
+    package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="ledger_entries")
+    booking = models.ForeignKey(
+        "Booking", on_delete=models.SET_NULL, null=True, blank=True, related_name="ledger_entries"
+    )
+    action = models.CharField(max_length=10, choices=Action.choices)
+    rooms_delta = models.IntegerField()  # +N for booking, -N for cancellation
+    note = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action} {self.rooms_delta:+d} rooms on package {self.package_id}"
 
 
 class TBOHotelCache(models.Model):

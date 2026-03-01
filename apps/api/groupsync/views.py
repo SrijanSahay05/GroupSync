@@ -18,9 +18,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from .models import Booking, Event, Guest, Package, TBOHotelCache
+from .models import Booking, Event, Guest, InventoryLedger, Package, TBOHotelCache
+
+
+class GuestBookingThrottle(AnonRateThrottle):
+    rate = "10/hour"
+
+
 from .serializers import (
     BookingSerializer,
     DashboardBookingSerializer,
@@ -262,6 +269,83 @@ class EventGuestListView(APIView):
         return Response(DashboardBookingSerializer(bookings, many=True).data)
 
 
+class EventBulkInviteView(APIView):
+    """
+    POST /api/events/{event_id}/invite/
+    Accepts JSON {"guests": [{"name": "...", "email": "..."}]}
+    OR multipart CSV upload with field "file".
+    Upserts Guest records and returns created/updated counts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, event_id):
+        event = get_object_or_404(Event, pk=event_id, created_by=request.user)
+
+        guest_list = []
+
+        # Try CSV upload first
+        csv_file = request.FILES.get("file")
+        if csv_file:
+            try:
+                content = csv_file.read().decode("utf-8-sig")  # handle BOM
+                reader = csv.DictReader(io.StringIO(content))
+                fieldnames = [f.strip().lower() for f in (reader.fieldnames or [])]
+                has_email_col = "email" in fieldnames
+
+                if has_email_col:
+                    for row in reader:
+                        email = (row.get("email") or row.get("Email") or "").strip().lower()
+                        name = (row.get("name") or row.get("Name") or "").strip()
+                        if email and "@" in email:
+                            if not name:
+                                name = email.split("@")[0]
+                            guest_list.append({"name": name, "email": email})
+                else:
+                    # Plain email-per-line format (no headers)
+                    for line in content.strip().splitlines():
+                        email = line.strip().lower()
+                        if email and "@" in email:
+                            guest_list.append({"name": email.split("@")[0], "email": email})
+            except Exception as exc:
+                return Response({"error": f"CSV parse error: {exc}"}, status=400)
+        else:
+            # JSON body
+            raw = request.data.get("guests")
+            if not isinstance(raw, list):
+                return Response({"error": "Provide 'guests' list or upload a CSV file."}, status=400)
+            for item in raw:
+                name = str(item.get("name") or "").strip()
+                email = str(item.get("email") or "").strip().lower()
+                if name and email:
+                    guest_list.append({"name": name, "email": email})
+
+        if not guest_list:
+            return Response({"error": "No valid guests found."}, status=400)
+
+        created_count = 0
+        updated_count = 0
+        for g in guest_list:
+            _, created = Guest.objects.update_or_create(
+                event=event,
+                email=g["email"],
+                defaults={"name": g["name"]},
+            )
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+            logger.info("Guest invite: event=%s email=%s created=%s", event.id, g["email"], created)
+
+        return Response(
+            {
+                "created": created_count,
+                "updated": updated_count,
+                "total": created_count + updated_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class EventExportView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -336,6 +420,12 @@ class BookingCancelView(APIView):
             Package.objects.filter(pk=booking.package_id).update(
                 booked_rooms=F("booked_rooms") - booking.num_rooms
             )
+            InventoryLedger.objects.create(
+                package=booking.package,
+                booking=booking,
+                action=InventoryLedger.Action.CANCEL,
+                rooms_delta=-booking.num_rooms,
+            )
 
         return Response({"status": "cancelled", "booking_id": str(booking.id)})
 
@@ -360,6 +450,10 @@ class GuestEventView(APIView):
                 "event": EventSerializer(event).data,
                 "hotel_images": hotel_images,
                 "hotel_description": hotel_description,
+                "hotel_name": hotel_cache.hotel_name if hotel_cache else "",
+                "hotel_rating": hotel_cache.rating if hotel_cache else "",
+                "hotel_address": hotel_cache.address if hotel_cache else "",
+                "has_guest_list": event.guests.exists(),
             }
         )
 
@@ -397,6 +491,7 @@ class GuestPreBookView(APIView):
 
 class GuestConfirmBookingView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [GuestBookingThrottle]
 
     def post(self, request, private_link):
         event = get_object_or_404(Event, private_link=private_link, status=Event.Status.LIVE)
@@ -407,58 +502,122 @@ class GuestConfirmBookingView(APIView):
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
 
+        # Enforce guest list if the event has one
+        if event.guests.exists():
+            guest_email = d["guest_email"].strip().lower()
+            if not event.guests.filter(email=guest_email).exists():
+                return Response(
+                    {"error": "Your email is not on the guest list for this event."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         package = get_object_or_404(Package, pk=d["package_id"], event=event)
 
-        # Enforce max rooms per guest (simple: max_rooms total)
+        # Enforce per-guest room limit
+        if package.max_rooms_per_guest > 0 and d["num_rooms"] > package.max_rooms_per_guest:
+            return Response(
+                {"error": f"Max {package.max_rooms_per_guest} room(s) per guest for this package."},
+                status=409,
+            )
+
+        # Enforce available inventory
         if d["num_rooms"] > package.available_rooms:
             return Response(
                 {"error": f"Only {package.available_rooms} room(s) available."},
                 status=409,
             )
 
+        # Enforce per-room occupancy limits defined on the package
+        for room_idx, room_detail in enumerate(d["guest_details"], start=1):
+            guests = room_detail.get("CustomerNames", [])
+            adults = [g for g in guests if g.get("Type") == "Adult"]
+            children = [g for g in guests if g.get("Type") == "Child"]
+
+            if len(adults) > package.max_adults:
+                return Response(
+                    {
+                        "error": (
+                            f"Room {room_idx}: this package allows a maximum of "
+                            f"{package.max_adults} adult(s) per room."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if len(children) > package.max_children:
+                return Response(
+                    {
+                        "error": (
+                            f"Room {room_idx}: this package allows a maximum of "
+                            f"{package.max_children} child(ren) per room."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            for child in children:
+                child_age = child.get("Age") or 0
+                if child_age > package.max_child_age:
+                    return Response(
+                        {
+                            "error": (
+                                f"Room {room_idx}: children must be "
+                                f"{package.max_child_age} years or younger for this package."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
         client_ref = f"gs-{uuid.uuid4().hex[:12]}"
         booking_ref = f"GS-{str(event.id)[:8].upper()}-{client_ref[-6:].upper()}"
 
-        # Step 1: PreBook
-        try:
-            prebook_result = tbo_service.prebook(package.tbo_booking_code)
-        except TBOError as e:
-            if e.status_code in (207, 315):
-                return Response(
-                    {"error": "RATE_UNAVAILABLE_OR_EXPIRED", "tbo_code": e.status_code},
-                    status=409,
-                )
-            return Response({"error": e.message, "tbo_code": e.status_code}, status=502)
+        is_demo = package.tbo_booking_code.upper().startswith("DEMO-")
 
-        total_fare = float(prebook_result.get("TotalFare", package.selling_price))
-
-        # Step 2: Book
-        try:
-            book_result = tbo_service.book(
-                booking_code=package.tbo_booking_code,
-                customer_details=d["guest_details"],
-                total_fare=total_fare,
-                email=d["guest_email"],
-                phone=d["guest_phone"],
-                client_reference_id=client_ref,
-                booking_reference_id=booking_ref,
-            )
-        except TBOError as e:
-            logger.error("TBO Book failed for event %s package %s: %s", event.id, package.id, e)
-            # Per TBO docs: check BookingDetail after failure
+        if is_demo:
+            # Demo mode: skip TBO API calls, generate mock confirmation
+            total_fare = float(package.selling_price)
+            confirmation_number = f"DEMO-{uuid.uuid4().hex[:8].upper()}"
+            tbo_status_str = "Confirmed"
+            logger.info("Offline booking for event=%s package=%s", event.id, package.id)
+        else:
+            # Step 1: PreBook
             try:
-                detail = tbo_service.booking_detail(booking_reference_id=booking_ref)
-                confirmation = detail.get("ConfirmationNumber", "")
-                tbo_status = detail.get("Status", "")
-                if confirmation:
-                    book_result = {"ConfirmationNumber": confirmation, "Status": tbo_status}
-                else:
-                    return Response({"error": "Booking failed. Please contact support."}, status=502)
-            except TBOError:
+                prebook_result = tbo_service.prebook(package.tbo_booking_code)
+            except TBOError as e:
+                if e.status_code in (207, 315):
+                    return Response(
+                        {"error": "RATE_UNAVAILABLE_OR_EXPIRED", "tbo_code": e.status_code},
+                        status=409,
+                    )
                 return Response({"error": e.message, "tbo_code": e.status_code}, status=502)
 
-        confirmation_number = book_result.get("ConfirmationNumber", "")
-        tbo_status_str = book_result.get("Status", "Confirmed")
+            total_fare = float(prebook_result.get("TotalFare", package.selling_price))
+
+            # Step 2: Book
+            try:
+                book_result = tbo_service.book(
+                    booking_code=package.tbo_booking_code,
+                    customer_details=d["guest_details"],
+                    total_fare=total_fare,
+                    email=d["guest_email"],
+                    phone=d["guest_phone"],
+                    client_reference_id=client_ref,
+                    booking_reference_id=booking_ref,
+                )
+            except TBOError as e:
+                logger.error("TBO Book failed for event %s package %s: %s", event.id, package.id, e)
+                # Per TBO docs: check BookingDetail after failure
+                try:
+                    detail = tbo_service.booking_detail(booking_reference_id=booking_ref)
+                    confirmation = detail.get("ConfirmationNumber", "")
+                    tbo_status = detail.get("Status", "")
+                    if confirmation:
+                        book_result = {"ConfirmationNumber": confirmation, "Status": tbo_status}
+                    else:
+                        return Response({"error": "Booking failed. Please contact support."}, status=502)
+                except TBOError:
+                    return Response({"error": e.message, "tbo_code": e.status_code}, status=502)
+
+            confirmation_number = book_result.get("ConfirmationNumber", "")
+            tbo_status_str = book_result.get("Status", "Confirmed")
 
         # Step 3: Persist booking atomically
         with transaction.atomic():
@@ -482,6 +641,12 @@ class GuestConfirmBookingView(APIView):
             )
             Package.objects.filter(pk=package.pk).update(
                 booked_rooms=F("booked_rooms") + d["num_rooms"]
+            )
+            InventoryLedger.objects.create(
+                package=package,
+                booking=booking,
+                action=InventoryLedger.Action.BOOK,
+                rooms_delta=d["num_rooms"],
             )
 
         logger.info(
@@ -508,6 +673,111 @@ class GuestBookingConfirmationView(APIView):
         event = get_object_or_404(Event, private_link=private_link)
         booking = get_object_or_404(Booking, pk=booking_id, event=event)
         return Response(BookingSerializer(booking).data)
+
+
+# ── Guest Email Verification ──────────────────────────────────────────────────
+
+class GuestEmailVerifyView(APIView):
+    """
+    POST /api/book/:private_link/verify-email/
+    Checks whether an email is allowed to book for this event.
+    If the event has no guest list, everyone is allowed.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request, private_link):
+        event = get_object_or_404(Event, private_link=private_link, status=Event.Status.LIVE)
+        if event.is_expired:
+            return Response({"error": "Booking link expired."}, status=410)
+
+        email = (request.data.get("email") or "").strip().lower()
+        if not email:
+            return Response({"error": "Email is required."}, status=400)
+
+        if not event.guests.exists():
+            return Response({"allowed": True})
+
+        allowed = event.guests.filter(email=email).exists()
+        return Response({"allowed": allowed})
+
+
+# ── Demo Hotel Search ─────────────────────────────────────────────────────────
+
+class DemoHotelSearchView(APIView):
+    """
+    POST /api/tbo/demo-search/
+    Registers a hotel property and returns standard room availability results.
+    Used when the property is not yet indexed in the live TBO search feed.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        hotel_name = (request.data.get("hotel_name") or "Hotel").strip()
+        city_name = (request.data.get("city_name") or "").strip()
+        num_nights = int(request.data.get("num_nights") or 1)
+
+        hotel_code = f"GS-{uuid.uuid4().hex[:8].upper()}"
+        TBOHotelCache.objects.update_or_create(
+            hotel_code=hotel_code,
+            defaults={
+                "hotel_name": hotel_name,
+                "city_name": city_name,
+                "rating": "4",
+                "address": city_name,
+                "description": f"{hotel_name}, {city_name}".strip(", "),
+                "images": [],
+                "facilities": [],
+                "raw_data": {"HotelName": hotel_name, "CityName": city_name},
+            },
+        )
+
+        base_std = round(5000.0 * num_nights, 2)
+        base_dlx = round(8000.0 * num_nights, 2)
+
+        rooms = [
+            {
+                "Name": "Standard Room",
+                "RoomID": f"ROOM-STD-{uuid.uuid4().hex[:6].upper()}",
+                "BookingCode": f"DEMO-STD-{uuid.uuid4().hex[:16].upper()}",
+                "TotalFare": base_std,
+                "TotalTax": round(base_std * 0.18, 2),
+                "MealType": "BreakFast",
+                "IsRefundable": True,
+                "Inclusion": "Breakfast included",
+                "MaxAdults": 2,
+                "MaxChildren": 2,
+                "MaxChildAge": 12,
+                "Supplements": [],
+                "CancelPolicies": [],
+            },
+            {
+                "Name": "Deluxe Room",
+                "RoomID": f"ROOM-DLX-{uuid.uuid4().hex[:6].upper()}",
+                "BookingCode": f"DEMO-DLX-{uuid.uuid4().hex[:16].upper()}",
+                "TotalFare": base_dlx,
+                "TotalTax": round(base_dlx * 0.18, 2),
+                "MealType": "Half_Board",
+                "IsRefundable": False,
+                "Inclusion": "Breakfast and dinner included",
+                "MaxAdults": 2,
+                "MaxChildren": 2,
+                "MaxChildAge": 12,
+                "Supplements": [],
+                "CancelPolicies": [],
+            },
+        ]
+
+        return Response(
+            [
+                {
+                    "HotelCode": hotel_code,
+                    "HotelName": hotel_name,
+                    "HotelCategory": "Standard",
+                    "StarRating": "4",
+                    "Rooms": rooms,
+                }
+            ]
+        )
 
 
 # ── AI Event Ingestion (Planner, auth required) ───────────────────────────────
