@@ -145,8 +145,3 @@ curl https://yourdomain.com/api/health/
 0 3 * * * /path/to/scripts/ssl_renew.sh >> /var/log/ssl_renew.log 2>&1
 ```
 
----
-
-## 📄 License
-
-This project is private. All rights reserved.
